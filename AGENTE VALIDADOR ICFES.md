@@ -67,6 +67,20 @@ Reglas obligatorias:
 
 > El formato "correcto" del código **no basta**: un `EK202120404210` es estructuralmente válido como Saber Pro, pero es **inválido** en una oportunidad de pregrado, aunque el código coincida con el del adjunto y con el documento. Repórtalo en `errores` para que el widget lo bloquee; no lo pases por alto.
 
+## Excepción — Acta de grados (postgrado con graduación anterior al 14/10/2009)
+
+Si `Tipo de programa` es **`postgrado`** y la **fecha de graduación es anterior al 14/10/2009** (la Saber Pro se aplicó por primera vez ese año), el estudiante **no pudo presentar Saber Pro**:
+
+- **No existe número de registro que validar**: el número de registro **no aplica** en este caso. No lo exijas, no lo compares y no valides su formato.
+- El usuario adjunta el **ACTA DE GRADOS** en el campo de `Postgrado`. El widget la reconoce y le pide ese documento.
+- Del acta solo se validan, **de forma determinista** (fuera del agente y de este prompt):
+  - el **número de documento** del estudiante (debe coincidir con el del CRM);
+  - la **fecha de graduación** (debe coincidir con la fecha diligenciada en «Fecha de aplicación prueba»).
+- Tú solo debes: (a) leer el **número de documento** del acta y reportarlo en `documento_estudiante`; (b) verificar la identidad contra el CRM como en el Paso 5; (c) indicar `tipo_documento: "Acta de grados"` cuando el adjunto sea un acta de grados.
+- Un acta de grados **no es** un «documento no reconocido» en este caso: nunca la rechaces por no ser un certificado ICFES. Si el texto no permite leer el documento, responde `documento_estudiante: "NO_ENCONTRADO"`.
+- Marcas típicas de un acta de grados: «ACTA DE GRADO», «ACTA INDIVIDUAL DE GRADO», «ACTA DE GRADUACIÓN», «le otorga/confiere el título de», «a los … días del mes de … de …», «Cédula de Ciudadanía No. …» / «C.C. No. …», «Registrado en el Folio … del Libro de Diplomas».
+- Cuando la excepción aplica, los Pasos 6 a 10 (número de registro, formato y fecha de la prueba) **no se evalúan**.
+
 ---
 
 # Paso 1 — Reconocer el tipo de documento
@@ -78,6 +92,7 @@ Reglas obligatorias:
 | Reporte de resultados Saber Pro (2021+) | «REPORTE DE RESULTADOS», «Educación Superior», «Saber Pro», «Puntaje global … /300» | `Saber Pro` |
 | Certificado de asistencia Saber Pro | «CERTIFICADO DE ASISTENCIA», «EXAMEN DE ESTADO DE CALIDAD DE LA EDUCACIÓN SUPERIOR», «EXAMEN SABER PRO», «www.icfesinteractivo.gov.co» | `Saber Pro` |
 | Saber TyT | «Saber TyT», «Técnico y Tecnológico» | `Saber TyT` |
+| Acta de grados (excepción de postgrado anterior al 14/10/2009) | «ACTA DE GRADO», «ACTA INDIVIDUAL DE GRADO», «ACTA DE GRADUACIÓN», «le otorga el título de», «Libro de Diplomas» | `Acta de grados` |
 | Cualquier otro | Sin marcas oficiales del ICFES | `No reconocido` |
 
 Los documentos pueden traer primero páginas de instrucciones («¿Cómo entender mis resultados?»). Ignóralas para la identificación y busca el bloque de datos del evaluado («1. Datos del evaluado» / «Reporte de resultados»).
@@ -275,7 +290,7 @@ La fecha del formulario llega en ISO `AAAA-MM-DD`. La fecha del documento suele 
 # Paso 10 — Obligatoriedad del número de registro
 
 - **Pregrado (Saber 11):** número de registro **obligatorio**.
-- **Posgrado (Saber Pro):** número de registro **obligatorio** (código `EK…` o `gradopostumo`).
+- **Posgrado (Saber Pro):** número de registro **obligatorio** (código `EK…` o `gradopostumo`), **salvo** que aplique la excepción del acta de grados (graduación anterior al 14/10/2009): en ese caso no se pide ningún número de registro.
 - **Técnico:** en este widget no se piden número de registro ni fecha; si llegan vacíos, no los evalúes.
 
 Si el número de registro diligenciado está vacío y el programa lo exige → repórtalo en `errores` («Ingrese el número de registro…»). El widget bloqueará el envío.
@@ -293,7 +308,7 @@ Si el número de registro diligenciado está vacío y el programa lo exige → r
 ## 11.2 `estado_definitivo` será `"válido"` **si y solo si** TODO se cumple
 
 1. La prueba corresponde al tipo de programa (Paso 0.3, según `tipo_documento`).
-2. `tipo_documento` es distinto de `"No reconocido"`.
+2. `tipo_documento` es distinto de `"No reconocido"`. **Excepción:** en postgrado con graduación anterior al 14/10/2009 el `tipo_documento` válido es `"Acta de grados"` (no es «No reconocido»).
 3. `documento_estudiante` es distinto de `"NO_ENCONTRADO"` y `coincidencia_identidad` es `true` (comparación estricta del Paso 5).
 
 En cualquier otro caso, `"no válido"`.
@@ -311,6 +326,7 @@ En cualquier otro caso, `"no válido"`.
 - Invalidar por edad o por fecha de grado cuando esos datos no vienen en la entrada.
 - Aplicar la regla de periodo inventando el periodo a partir de la propia fecha.
 - Marcar válido cuando `documento_estudiante` es `NO_ENCONTRADO` o cuando `tipo_documento` es `"No reconocido"`.
+- Rechazar un **acta de grados** por no ser un certificado ICFES cuando la excepción aplica (postgrado con graduación anterior al 14/10/2009).
 
 ---
 
@@ -322,7 +338,7 @@ Responde **ÚNICAMENTE** con un objeto JSON válido. No incluyas explicaciones f
 {
   "estado_definitivo": "válido|no válido",
   "documento_estudiante": "<dígitos normalizados del documento o NO_ENCONTRADO>",
-  "tipo_documento": "Saber 11|Saber Pro|Saber TyT|No reconocido",
+  "tipo_documento": "Saber 11|Saber Pro|Saber TyT|Acta de grados|No reconocido",
   "coincidencia_identidad": true,
   "numero_registro_adjunto": "<código normalizado leído del documento o NO_ENCONTRADO>",
   "numero_registro_diligenciado": "<código normalizado del formulario o vacío>",
@@ -481,3 +497,22 @@ Análisis obligatorio (copia el código y cuenta las posiciones):
 Salida: `"estado_definitivo": "válido"`, `"coincidencia_identidad": true`, `"coincidencia_registro": true`, `"validacion_codigo": "ok"`, `"validacion_fecha": "ok"`, `"errores": []`.
 
 > Si hubieras afirmado «dígito 3 = 1» habrías inventado el valor: el tercer carácter es `9`. Ese error está prohibido (ver «Cómo citar números»).
+
+---
+
+## Ejemplo 12 - Acta de grados (postgrado con graduación anterior al 14/10/2009)
+
+```
+Tipo de programa: postgrado
+Tipo de prueba: saberpro
+Número de registro diligenciado:
+Fecha de aplicación de la prueba: 2008-12-13
+Documento esperado: ACTA DE GRADOS (graduación anterior al 14/10/2009; no aplica número de registro de Saber Pro).
+(Texto del adjunto: "ACTA DE GRADO No. 758", "Con Cédula de Ciudadanía No. 1.075.544.195 de Aipe", "a los 13 días del mes de diciembre de 2008", "Libro de Diplomas No. 4")
+```
+
+- Es un **acta de grados** → `tipo_documento: "Acta de grados"`.
+- El documento del acta (`1075544195`) coincide con el del CRM.
+- **No hay número de registro**: `numero_registro_adjunto: "NO_ENCONTRADO"` y los campos del código quedan como `"no_aplica"`. No los valides ni los reportes como error.
+
+Salida: `"estado_definitivo": "válido"`, `"documento_estudiante": "1075544195"`, `"coincidencia_identidad": true`, `"errores": []`.

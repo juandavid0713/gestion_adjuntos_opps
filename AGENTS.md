@@ -45,6 +45,16 @@ de Zia Agents y sube los archivos a WorkDrive + AWS.
 - Solo se valida `inputGroupFile1` (saber11) o `inputGroupFile7` (saberpro): el
   primero visible que tenga archivo. En `tecnico` se muestra saber11 (sí se valida)
   pero NO los campos fecha de aplicación ni número de registro.
+- **Excepción (acta de grados):** si el programa es `postgrado` y la fecha
+  diligenciada es **anterior al 14/10/2009** (`aplicaExcepcionActaGrado()`), no se
+  exige número de registro (se oculta el campo y se omiten estructura,
+  comparación y fecha del código). Se adjunta el **acta de grados** en
+  `inputGroupFile7`; `validarActaGrado()` compara el **número de documento** del
+  acta contra el CRM y la **fecha de graduación** contra la diligenciada. Si no se
+  puede leer el documento o la fecha → `unknown`; si el adjunto no es un acta con
+  datos legibles → `invalid`. En `evaluarRespuestaJson()` la excepción (regla 0a)
+  solo decide la identidad, porque el acta no es un certificado ICFES y el agente
+  puede devolver `NO_ENCONTRADO` / `"No reconocido"`. No afecta a Saber 11.
 - Conexiones ZRC existentes: `workdrive`, `crm_cun`, `gcp_conn`, `zia_agents`.
   No inventar nombres nuevos.
 

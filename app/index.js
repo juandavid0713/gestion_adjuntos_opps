@@ -1,4 +1,4 @@
-import { setContactInfo, getContactInfo, createFolder, getDealsCoql,updateDeal,setGlobalFolderId,getGlobalFolderId,uploadFile,setGlobalTipoPrograma, getGlobalTipoPrograma, getGlobalDoc, setGlobalDoc, fileToAWS, setGlobalPrograma, getGlobalPrograma, extraerTextoDocumento, triggerValidationAgent, evaluateAgentResponse, validarDatosPrueba, tipoPruebaPorPrograma, tipoPruebaPorCodigo, extraerNumeroRegistro } from "./global.js";
+import { setContactInfo, getContactInfo, createFolder, getDealsCoql,updateDeal,setGlobalFolderId,getGlobalFolderId,uploadFile,setGlobalTipoPrograma, getGlobalTipoPrograma, getGlobalDoc, setGlobalDoc, fileToAWS, setGlobalPrograma, getGlobalPrograma, extraerTextoDocumento, triggerValidationAgent, evaluateAgentResponse, validarDatosPrueba, tipoPruebaPorPrograma, tipoPruebaPorCodigo, extraerNumeroRegistro, aplicaExcepcionActaGrado, MSG_ACTA_REQUERIDA } from "./global.js";
 
 ZOHO.embeddedApp.on("PageLoad", function (data) {
    
@@ -142,8 +142,20 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
         const p = (programType || '').toString().trim().toLowerCase();
         return p === 'pregrado' || p === 'postgrado';
     };
+    /**
+     * EXCEPCIÓN del acta de grados: postgrado con fecha de graduación anterior
+     * al 14/10/2009. No se exige número de registro: se adjunta el acta.
+     */
+    const excepcionActaGrado = () => aplicaExcepcionActaGrado(
+        getGlobalTipoPrograma(),
+        getValorCampo('fechaAplicacionPrueba')
+    );
+    // Campos que se exigen diligenciados antes de mostrar los archivos.
+    const camposDatosPrueba = () => excepcionActaGrado()
+        ? ['fechaAplicacionPrueba']
+        : CAMPOS_OBLIGATORIOS;
     const datosPruebaCompletos = () =>
-        CAMPOS_OBLIGATORIOS.every(id => !!getValorCampo(id));
+        camposDatosPrueba().every(id => !!getValorCampo(id));
 
 
     /** Valor (recortado) de un campo del formulario; '' si no existe. */
@@ -259,6 +271,7 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
             tipoPrograma: tipoPrograma,
             numeroRegistro: getValorCampo('numeroRegistro'),
             fechaAplicacion: getValorCampo('fechaAplicacionPrueba'),
+            documentoCrm: getGlobalDoc(),
             textoDocumento: textoAdjuntoValidado
         });
     };
@@ -375,7 +388,8 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
             const evaluacion = evaluateAgentResponse(respuesta.response, {
                 textoDocumento: extraccion.texto,
                 documentoCrm: getGlobalDoc(),
-                tipoPrograma: getGlobalTipoPrograma()
+                tipoPrograma: getGlobalTipoPrograma(),
+                fechaAplicacion: getValorCampo('fechaAplicacionPrueba')
             });
             identidadValidada = { status: evaluacion.status, message: evaluacion.message || '' };
             // Campos extra del JSON del agente (opcionales, no rompen {status, message})
@@ -433,6 +447,11 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
                 const el = document.getElementById(id);
                 if (el && el.parentElement) el.parentElement.style.display = '';
             });
+            // EXCEPCIÓN acta de grados: no se pide número de registro.
+            if (excepcionActaGrado()) {
+                const reg = document.getElementById('numeroRegistro');
+                if (reg && reg.parentElement) reg.parentElement.style.display = 'none';
+            }
             // Los archivos solo aparecen cuando los dos campos están completos
             if (datosPruebaCompletos()) {
                 toShow.forEach(id => {
@@ -475,7 +494,9 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
             setSendButtonDisabled(true);
             mostrarReintentoValidacion(false);
             mostrarMensajeValidacionDocumento('', '');
-            if (msgEl) msgEl.innerText = 'Complete el número de registro y la fecha de aplicación de la prueba para cargar los archivos.';
+            if (msgEl) msgEl.innerText = excepcionActaGrado()
+                ? 'Ingrese la fecha de graduación (anterior al 14/10/2009) para cargar el acta de grados.'
+                : 'Complete el número de registro y la fecha de aplicación de la prueba para cargar los archivos.';
             return;
         }
 
@@ -492,6 +513,7 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
         // 1) Archivos de todos los campos visibles
         if (!visibleInputs.every(i => i.files && i.files.length > 0)) {
             if (mensajeArchivoInvalido) bloqueos.push(mensajeArchivoInvalido);
+            else if (excepcionActaGrado()) bloqueos.push(MSG_ACTA_REQUERIDA);
             else bloqueos.push("Cargue todos los archivos requeridos para " + (getGlobalTipoPrograma() || "el programa") + ".");
         }
 
@@ -500,8 +522,9 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
             bloqueos.push("Ingrese la fecha de aplicación de la prueba.");
         }
 
-        // 3) Número de registro (obligatorio si está visible)
-        if (estaVisible('numeroRegistro') && !getValorCampo('numeroRegistro')) {
+        // 3) Número de registro (obligatorio si está visible, salvo en la
+        //    excepción del acta de grados)
+        if (estaVisible('numeroRegistro') && !getValorCampo('numeroRegistro') && !excepcionActaGrado()) {
             bloqueos.push("Ingrese el número de registro.");
         }
 
@@ -533,7 +556,9 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
             return;
         } else if (agentValidation.status === 'valid') {
             mostrarReintentoValidacion(false);
-            mostrarMensajeValidacionDocumento("Documento validado correctamente por el agente.", 'ok');
+            mostrarMensajeValidacionDocumento(excepcionActaGrado()
+                ? "Acta de grados validada correctamente (no aplica número de registro)."
+                : "Documento validado correctamente por el agente.", 'ok');
         } else {
             mostrarReintentoValidacion(false);
             mostrarMensajeValidacionDocumento('', '');
@@ -617,7 +642,9 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
         const dealId = getContactInfo().entityId;
         // Flujo progresivo: sin número de registro y fecha no hay archivos que enviar.
         if (programaUsaDatosPrueba(getGlobalTipoPrograma()) && !datosPruebaCompletos()) {
-            document.getElementById('mensaje-error').innerText = 'Complete el número de registro y la fecha de aplicación de la prueba.';
+            document.getElementById('mensaje-error').innerText = excepcionActaGrado()
+                ? 'Ingrese la fecha de graduación (anterior al 14/10/2009) para cargar el acta de grados.'
+                : 'Complete el número de registro y la fecha de aplicación de la prueba.';
             return;
         }
         const visibleInputs = Array.from(document.querySelectorAll('.file-field input[type="file"]'))
@@ -642,7 +669,7 @@ ZOHO.embeddedApp.on("PageLoad", function (data) {
             document.getElementById('mensaje-error').innerText = 'Ingrese la fecha de aplicación de la prueba.';
             return;
         }
-        if (estaVisible('numeroRegistro') && !numeroRegistro) {
+        if (estaVisible('numeroRegistro') && !numeroRegistro && !excepcionActaGrado()) {
             document.getElementById('mensaje-error').innerText = 'Ingrese el número de registro.';
             return;
         }

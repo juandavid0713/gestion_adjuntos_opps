@@ -55,6 +55,9 @@ El número de registro y la fecha los decide el widget con reglas de código.
 - Solo se valida `inputGroupFile1` (saber11) o `inputGroupFile7` (saberpro): el
   primero visible que tenga archivo.
 - Conexiones ZRC existentes: `workdrive`, `crm_cun`, `gcp_conn`, `zia_agents`.
+- **Excepción acta de grados:** postgrado con fecha de graduación anterior al
+  14/10/2009 → no se exige número de registro; se adjunta el acta de grados y se
+  validan contra el CRM el número de documento y la fecha de graduación.
 
 ## Despliegue
 

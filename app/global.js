@@ -1177,6 +1177,14 @@ const FECHA_MINIMA_SABER_PRO = '2009-10-14';
 const ANIO_MINIMO = 1900;
 const ANIO_MAXIMO = 2200;
 
+/* Mensajes de la EXCEPCIÓN del acta de grados (postgrado con fecha de
+   graduación anterior al 14/10/2009). */
+export const MSG_ACTA_REQUERIDA = 'Porque la fecha de graduación es anterior al 14/10/2009 no se exige número de registro de Saber Pro: adjunte el ACTA DE GRADOS en "Pruebas saberpro".';
+const MSG_ACTA_NO_RECONOCIDA = 'El adjunto no corresponde a un acta de grados. Para una fecha de graduación anterior al 14/10/2009 adjunte el ACTA DE GRADOS (donde figure el número de documento y la fecha de graduación).';
+const MSG_ACTA_DOC_NO_LEIDO = 'No se pudo leer el número de documento del acta de grados. Verifique que el PDF sea legible o use "Reintentar validación".';
+const MSG_ACTA_FECHA_NO_LEIDA = 'No se pudo leer la fecha de graduación del acta de grados. Verifique que el PDF sea legible o use "Reintentar validación".';
+const MSG_ACTA_NO_LEIDA = 'No se pudo leer el acta de grados (el PDF parece un escaneo ilegible). Cargue un PDF más nítido o use "Reintentar validación".';
+
 /** Nombre legible de cada tipo de prueba (para mensajes de error). */
 const nombrePrueba = (tipo) => (tipo === TIPO_PRUEBA_SABERPRO ? 'Saber Pro' : 'Saber 11');
 
@@ -1377,6 +1385,91 @@ export const extraerFechaAplicacion = (texto) => {
         if (f) return f;
     }
     return '';
+};
+
+/* --- EXCEPCIÓN: ACTA DE GRADOS (postgrado con graduación anterior a 2009) ---
+   Regla de negocio: si el programa es POSTGRADO y la fecha de graduación es
+   anterior al 14/10/2009, el estudiante no pudo presentar Saber Pro (la prueba
+   se aplicó por primera vez ese año). En ese caso NO se exige número de
+   registro: se adjunta el ACTA DE GRADOS y de ella se validan, de forma
+   determinista, el NÚMERO DE DOCUMENTO (contra el del CRM) y la FECHA DE
+   GRADUACIÓN (contra la fecha diligenciada).
+
+   No se toca NINGUNA validación de Saber 11: la excepción solo entra cuando el
+   tipo de programa es postgrado y la fecha diligenciada es anterior al mínimo
+   de Saber Pro. */
+
+/** ¿El texto corresponde a un acta de grados (no a un certificado ICFES)? */
+export const esActaGrado = (texto) => {
+    const t = String(texto === null || texto === undefined ? '' : texto);
+    return /acta\s+(?:individual\s+)?de\s+grado/i.test(t) ||
+        /acta\s+de\s+graduaci[oó]n/i.test(t);
+};
+
+// Documento del acta: «Cédula de Ciudadanía No. 1.003.805.237»,
+// «C.C. No 1121949974», «identificada con cédula de ciudadanía No 1085915035».
+const RE_DOCUMENTO_ACTA = /\b(?:c[ée]dula\s+de\s+ciudadan[ií]a|tarjeta\s+de\s+identidad|c\.?\s?c\.?|t\.?\s?i\.?)\s*(?:no\.?|n[uú]mero|n[°º]|#)?\s*[:.]?\s*([0-9][0-9.,\s-]{4,20})/i;
+
+// Fecha del acto de graduación: «a los 13 días del mes de Abril del año Dos mil
+// veintiséis 2026», «a los veintiocho (28) días del mes de Agosto de 2013».
+const RE_FECHA_GRADO_ACTA = /(\d{1,2})\s*(?:d[ií]as?)?\s*(?:del?\s+mes\s+de\s+|de\s+)([a-záéíóúñ]+)[^0-9]{0,45}?(\d{4})/i;
+// Frase del acto de graduación, con «días del mes de» OBLIGATORIO (evita tomar
+// la fecha de una resolución del encabezado: «Resolución … del 26 de octubre
+// de 1976»).
+const RE_FECHA_ACTO_GRADO = /(\d{1,2})\s*d[ií]as?\s+del?\s+mes\s+de\s+([a-záéíóúñ]+)[^0-9]{0,45}?(\d{4})/i;
+
+/** Fecha de un fragmento de acta (día primero) o, si no, una fecha estándar. */
+const fechaGradoEnLinea = (fragmento, soloDiaPrimero) => {
+    // «(28)» -> «28»: el día suele venir en letras y su número entre paréntesis.
+    const normalizada = String(fragmento || '').replace(/\s*\(\s*(\d{1,2})\s*\)/g, ' $1 ');
+    const m = normalizada.match(soloDiaPrimero ? RE_FECHA_ACTO_GRADO : RE_FECHA_GRADO_ACTA);
+    if (m && normalizarMesFecha(m[2])) {
+        const iso = isoDePartes(m[1], normalizarMesFecha(m[2]), m[3]);
+        if (iso) return iso;
+    }
+    return soloDiaPrimero ? '' : extraerPrimeraFecha(normalizada);
+};
+
+/**
+ * FECHA DE GRADUACIÓN del acta, en ISO `AAAA-MM-DD` ('' si no se puede leer).
+ * Prioridad: la etiqueta explícita «Fecha de grado:», luego la frase del acto de
+ * graduación («a los 13 días del mes de abril de 2024») y, por último, la
+ * primera fecha estándar del documento.
+ *
+ * El texto se aplana (los saltos de línea de PDF/OCR parten la frase en varias
+ * líneas: «veintiuno (21)\ndías del mes de noviembre del año dos\nmil quince
+ * (2015)»).
+ */
+export const extraerFechaGrado = (texto) => {
+    const t = String(texto === null || texto === undefined ? '' : texto);
+    if (!t.trim()) return '';
+    const plano = t.replace(/\s*\r?\n\s*/g, ' ');
+
+    // 1) Etiqueta explícita «Fecha de Grado: Septiembre 07 de 2013»
+    const etiqueta = plano.match(/fecha\s+de\s+grado/i);
+    if (etiqueta) {
+        const desde = etiqueta.index + etiqueta[0].length;
+        const f = fechaGradoEnLinea(plano.slice(desde, desde + 120), false);
+        if (f) return f;
+    }
+    // 2) Frase del acto de graduación (día + «días del mes de» + mes + año)
+    const fFrase = fechaGradoEnLinea(plano, true);
+    if (fFrase) return fFrase;    // 3) Respaldo: primera fecha estándar legible
+    return extraerFechaAplicacion(t);
+};
+
+/**
+ * Datos del acta de grados que se validan: número de DOCUMENTO del estudiante y
+ * FECHA DE GRADUACIÓN. Ambos deterministas (sin LLM).
+ * @returns {{documento: string, fechaGrado: string}} '' cuando no se pudo leer.
+ */
+export const extraerDatosActaGrado = (texto) => {
+    const t = String(texto === null || texto === undefined ? '' : texto);
+    let documento = '';
+    const m = t.match(RE_DOCUMENTO_ACTA);
+    if (m) documento = validarCandidatoIdentidad(m[1]);
+    if (!documento) documento = extraerCandidatoIdentidad(t);
+    return { documento: documento, fechaGrado: extraerFechaGrado(t) };
 };
 
 /**
@@ -1580,10 +1673,103 @@ export const validarFechaSaberPro = (fechaISO, opciones = {}) => {
 };
 
 /**
+ * ¿Aplica la EXCEPCIÓN del acta de grados? Solo postgrado con fecha
+ * diligenciada ANTERIOR al 14/10/2009 (fecha de graduación previa a la primera
+ * aplicación de Saber Pro). En cualquier otro caso se sigue el flujo normal.
+ *
+ * @param {string} tipoPrograma 'pregrado' | 'postgrado' | 'tecnico'
+ * @param {string} fechaAplicacion fecha diligenciada (AAAA-MM-DD)
+ */
+export const aplicaExcepcionActaGrado = (tipoPrograma, fechaAplicacion) => {
+    if (tipoPruebaPorPrograma(tipoPrograma) !== TIPO_PRUEBA_SABERPRO) return false;
+    const fecha = parsearFechaISO(fechaAplicacion);
+    return !!fecha && fecha.iso < FECHA_MINIMA_SABER_PRO;
+};
+
+/**
+ * Validación determinista del ACTA DE GRADOS (excepción de postgrado anterior
+ * al 14/10/2009). Reemplaza por completo la validación del número de registro:
+ *   - el adjunto debe ser un acta de grados;
+ *   - el NÚMERO DE DOCUMENTO del acta debe coincidir con el del CRM;
+ *   - la FECHA DE GRADUACIÓN del acta debe coincidir con la diligenciada.
+ * Si no se puede leer el documento o la fecha -> 'unknown' (reintento).
+ *
+ * @param {object} datos mismos datos de validarDatosPrueba
+ * @param {string} texto texto extraído del adjunto
+ * @param {string[]} erroresPrevios errores ya detectados (programa ↔ campo)
+ * @returns {{status:'ok'|'invalid'|'unknown', message:string,
+ *            registro:string, errores:string[]}}
+ */
+const validarActaGrado = (datos, texto, erroresPrevios = []) => {
+    const errores = erroresPrevios.slice();
+
+    // 1) Debe ser un acta de grados (no un certificado ICFES). Si además no se
+    //    puede leer ni documento ni fecha, es un fallo de OCR -> reintento.
+    const acta = extraerDatosActaGrado(texto);
+    if (!esActaGrado(texto)) {
+        if (!acta.documento && !acta.fechaGrado) {
+            errores.push(MSG_ACTA_NO_LEIDA);
+            return { status: 'unknown', message: errores.join(' '), registro: '', errores: errores };
+        }
+        errores.push(MSG_ACTA_NO_RECONOCIDA);
+        return { status: 'invalid', message: errores.join(' '), registro: '', errores: errores };
+    }
+
+    const crmDigitos = normalizarCandidatoIdentidad(
+        (datos.documentoCrm !== undefined && datos.documentoCrm !== null && datos.documentoCrm !== '')
+            ? datos.documentoCrm
+            : getGlobalDoc()
+    );
+    const crmVerificable = crmDigitos.length >= 6 && crmDigitos.length <= 11;
+
+    // 2) Sin documento legible no se puede confirmar nada -> reintento.
+    if (!acta.documento) {
+        errores.push(MSG_ACTA_DOC_NO_LEIDO);
+        return { status: 'unknown', message: errores.join(' '), registro: '', errores: errores };
+    }
+    // 3) Documento del acta vs documento del CRM (comparación estricta).
+    if (crmVerificable && acta.documento !== crmDigitos) {
+        errores.push('El número de documento del acta de grados (' + acta.documento +
+            ') no coincide con el registrado en la oportunidad (' + crmDigitos + '). Verifique el archivo.');
+    }
+
+    // 4) Fecha de graduación del acta vs fecha diligenciada.
+    const fechaDiligenciada = parsearFechaISO(datos.fechaAplicacion);
+    if (!acta.fechaGrado) {
+        errores.push(MSG_ACTA_FECHA_NO_LEIDA);
+        return { status: 'unknown', message: errores.join(' '), registro: '', errores: errores };
+    }
+    if (fechaDiligenciada && acta.fechaGrado !== fechaDiligenciada.iso) {
+        const fmt = (iso) => {
+            const p = parsearFechaISO(iso);
+            return p ? (p.dia + '/' + String(p.mes).padStart(2, '0') + '/' + p.anio) : iso;
+        };
+        errores.push('La fecha de graduación del acta (' + fmt(acta.fechaGrado) +
+            ') no coincide con la diligenciada (' + fmt(fechaDiligenciada.iso) + ').');
+    }
+
+    const unicos = Array.from(new Set(errores));
+    console.log('[ZET][ActaGrado] documento:', acta.documento || '(no leído)',
+        '| documento CRM:', crmDigitos || '(vacío)',
+        '| fecha de graduación:', acta.fechaGrado || '(no leída)',
+        '| diligenciada:', datos.fechaAplicacion || '(vacía)',
+        '| errores:', unicos.length);
+    return {
+        status: unicos.length === 0 ? 'ok' : 'invalid',
+        message: unicos.join(' '),
+        registro: '',
+        errores: unicos
+    };
+};
+
+/**
  * Validación COMPLETA (determinista) del adjunto de pruebas Saber:
  *   0) el TIPO DE PRUEBA lo exige el TIPO DE PROGRAMA (pregrado -> Saber 11,
  *      postgrado -> Saber Pro). Un código o certificado del otro tipo se
  *      rechaza aunque coincida con el diligenciado y con el documento;
+ *   0b) EXCEPCIÓN: postgrado con fecha de graduación anterior al 14/10/2009 ->
+ *      no se exige número de registro; se valida el ACTA DE GRADOS
+ *      (documento contra el CRM y fecha de graduación contra la diligenciada);
  *   1) extrae el número de registro del texto del PDF;
  *   2) lo compara con el valor diligenciado por el usuario;
  *   3) valida la estructura del código;
@@ -1621,6 +1807,15 @@ export const validarDatosPrueba = (datos = {}) => {
         errores.push('El programa es de ' +
             (esSaberPro ? 'postgrado y corresponde a la prueba Saber Pro' : 'pregrado y corresponde a la prueba Saber 11') +
             ', pero el adjunto se cargó en el campo de ' + nombrePrueba(tipoDelAdjunto) + '.');
+    }
+
+    // EXCEPCIÓN del acta de grados: postgrado con fecha de graduación anterior
+    // al 14/10/2009. Se omite por completo el número de registro (estructura,
+    // comparación y fecha) y se valida el acta de grados.
+    if (aplicaExcepcionActaGrado(tipoPrograma, datos.fechaAplicacion)) {
+        console.log('[ZET][Pruebas] Excepción ACTA DE GRADOS (postgrado con fecha anterior al ' +
+            FECHA_MINIMA_SABER_PRO + '): no se exige número de registro.');
+        return validarActaGrado(datos, texto, errores);
     }
 
     // 1) Estructura del valor diligenciado. Si el usuario escribió un código del
@@ -1784,6 +1979,11 @@ export const construirQuery = (textoExtraido, numeroDocumento, contexto = {}) =>
     if (dato(ctx.tipoPrueba)) lineas.push('Tipo de prueba: ' + dato(ctx.tipoPrueba));
     if (dato(ctx.numeroRegistro)) lineas.push('Número de registro diligenciado: ' + dato(ctx.numeroRegistro));
     if (dato(ctx.fechaAplicacion)) lineas.push('Fecha de aplicación de la prueba: ' + dato(ctx.fechaAplicacion));
+    // Excepción del acta de grados: se le dice al agente qué documento esperar
+    // para que no lo rechace por no ser un certificado ICFES.
+    if (aplicaExcepcionActaGrado(ctx.tipoPrograma, ctx.fechaAplicacion)) {
+        lineas.push('Documento esperado: ACTA DE GRADOS (graduación anterior al 14/10/2009; no aplica número de registro de Saber Pro).');
+    }
     return lineas.join('\n') + '\n\nTexto del documento adjunto:\n' + texto;
 };
 
@@ -1966,6 +2166,10 @@ const recortarTexto = (texto, max) => (texto.length > max ? texto.slice(0, max) 
    evaluarRespuestaJson()):
      0. documento_estudiante === "NO_ENCONTRADO" -> 'unknown' (fallo de lectura,
         permite reintentar; NO es un rechazo).
+     0a. EXCEPCIÓN ACTA DE GRADOS (postgrado + fecha de graduación anterior al
+        14/10/2009, ver aplicaExcepcionActaGrado()): no hay número de registro,
+        así que solo se evalúa la IDENTIDAD determinista; el documento del acta
+        y la fecha de graduación los valida validarDatosPrueba().
      1. IDENTIDAD por comparación determinista de dígitos (agente + extracción
         local contra el CRM): número distinto -> NO VÁLIDO con mensaje
         determinista. Si el agente dice `coincidencia_identidad: false` pero el
@@ -2146,14 +2350,27 @@ const verificarIdentidadAdjunto = (documentoInformado, contexto = {}) => {
         return { estado: 'unknown', candidato: '', crmDigitos: '' };
     }
 
-    const leido = validarCandidatoIdentidad(documentoInformado);
+    // «NO_ENCONTRADO» no es un número: no debe entrar a la comparación (sus
+    // letras se convierten en dígitos y producirían un falso conflicto).
+    const esNoEncontrado = String(documentoInformado === null || documentoInformado === undefined ? '' : documentoInformado)
+        .replace(/[\s_]+/g, '').toLowerCase() === 'noencontrado';
+    const leido = esNoEncontrado ? '' : validarCandidatoIdentidad(documentoInformado);
     const texto = (typeof contexto.textoDocumento === 'string') ? contexto.textoDocumento : '';
-    const local = texto.trim() !== '' ? extraerCandidatoIdentidad(texto) : '';
+    // Candidatos leídos del TEXTO: el anclado a la etiqueta de identificación y
+    // el de un acta de grados («Cédula de Ciudadanía No. …» / «C.C. No. …»), que
+    // extraerCandidatoIdentidad() puede leer mal. Basta con que UNO coincida.
+    const locales = [];
+    if (texto.trim() !== '') {
+        const porEtiqueta = extraerCandidatoIdentidad(texto);
+        if (porEtiqueta) locales.push(porEtiqueta);
+        const porActa = extraerDatosActaGrado(texto).documento;
+        if (porActa && porActa !== porEtiqueta) locales.push(porActa);
+    }
 
-    if (leido === crmDigitos || local === crmDigitos) {
+    if (leido === crmDigitos || locales.includes(crmDigitos)) {
         return { estado: 'match', candidato: crmDigitos, crmDigitos: crmDigitos };
     }
-    const candidato = leido || local;
+    const candidato = leido || locales[0] || '';
     if (!candidato) {
         return { estado: 'unknown', candidato: '', crmDigitos: crmDigitos };
     }
@@ -2259,6 +2476,26 @@ export const evaluarRespuestaJson = (json, contexto = {}) => {
         coincidencia: (coincidencia === undefined ? null : coincidencia),
         justificacion: justificacion
     });
+
+    // EXCEPCIÓN ACTA DE GRADOS (primero: el acta no es un certificado ICFES, así
+    // que el agente puede devolver NO_ENCONTRADO / "No reconocido"). En postgrado
+    // con fecha de graduación anterior al 14/10/2009 no hay número de registro:
+    // solo se decide la IDENTIDAD de forma determinista y el acta la valida
+    // validarDatosPrueba() (documento + fecha de graduación).
+    if (aplicaExcepcionActaGrado(contexto.tipoPrograma, contexto.fechaAplicacion)) {
+        const identidadActa = verificarIdentidadAdjunto(documentoEstudiante, contexto);
+        if (identidadActa.estado === 'conflict') {
+            console.error('[ZET][ActaGrado] VERIFICACIÓN DETERMINISTA: ' + identidadActa.message);
+            return resultado('invalid', identidadActa.message);
+        }
+        if (identidadActa.estado === 'match') {
+            console.log('[ZET][ActaGrado] Identidad del acta confirmada contra el CRM; ' +
+                'registro y fecha los valida validarDatosPrueba().');
+            return resultado('valid', '');
+        }
+        console.warn('[ZET][ActaGrado] No hay documento legible que confirme la identidad -> UNKNOWN.');
+        return resultado('unknown', MSG_ACTA_DOC_NO_LEIDO);
+    }
 
     // REGLA 0: el agente NO pudo LEER la identificación (OCR insuficiente).
     // No es prueba de que el documento sea inválido: se marca 'unknown' para
